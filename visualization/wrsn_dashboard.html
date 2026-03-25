@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>WRSN-MAPPO 实时监控</title>
+<style>
+:root {
+  --bg:#0a0e14; --bg2:#111620; --bg3:#181e2c;
+  --border:rgba(80,140,255,0.13); --border2:rgba(80,140,255,0.26);
+  --blue:#3d8ef5; --blue-dim:#1a3d7a;
+  --teal:#1de4b4; --teal-dim:#0a4f3d;
+  --amber:#f5a623; --amber-dim:#5a3d08;
+  --red:#f54444; --red-dim:#5a1212;
+  --green:#44e87a; --green-dim:#0d4023;
+  --text:#c8d8f8; --text-dim:#5a6a8a; --text-bright:#eaf2ff;
+  --mono:'Space Mono',monospace; --sans:'IBM Plex Sans',sans-serif;
+}
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=IBM+Plex+Sans:wght@300;400;500&display=swap');
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);height:100vh;display:flex;flex-direction:column;overflow:hidden;}
+
+/* ── Header ── */
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 20px;background:var(--bg2);border-bottom:1px solid var(--border);flex-shrink:0;}
+.logo{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--blue);letter-spacing:.08em;}
+.hstatus{display:flex;align-items:center;gap:16px;font-family:var(--mono);font-size:10px;color:var(--text-dim);}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--red);transition:background .3s;}
+.dot.on{background:var(--teal);box-shadow:0 0 5px var(--teal);animation:blink 2s infinite;}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.4}}
+#ws-status{color:var(--text-dim);}
+#ws-status.connected{color:var(--teal);}
+#ws-status.error{color:var(--red);}
+
+/* ── Controls ── */
+.ctrl{display:flex;align-items:center;gap:10px;padding:8px 20px;background:var(--bg2);border-bottom:1px solid var(--border);flex-shrink:0;flex-wrap:wrap;}
+.btn{font-family:var(--mono);font-size:10px;color:var(--text-dim);background:var(--bg3);border:1px solid var(--border);border-radius:3px;padding:4px 10px;cursor:pointer;letter-spacing:.06em;transition:all .15s;}
+.btn:hover{border-color:var(--blue);color:var(--blue);}
+.btn.on{background:var(--blue-dim);border-color:var(--blue);color:var(--blue);}
+.sep{width:1px;height:18px;background:var(--border);}
+.slabel{font-family:var(--mono);font-size:10px;color:var(--text-dim);}
+input[type=range]{-webkit-appearance:none;height:3px;background:var(--bg3);border-radius:2px;width:70px;}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;border-radius:50%;background:var(--blue);cursor:pointer;}
+input[type=number]{background:var(--bg3);border:1px solid var(--border);color:var(--text);font-family:var(--mono);font-size:10px;padding:3px 6px;border-radius:3px;width:56px;}
+
+/* ── Main grid ── */
+.grid{display:grid;grid-template-columns:1fr 320px;grid-template-rows:1fr 160px;flex:1;gap:1px;background:var(--border);overflow:hidden;}
+.panel{background:var(--bg);padding:14px;overflow:hidden;position:relative;}
+.ptitle{font-family:var(--mono);font-size:9px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.1em;margin-bottom:10px;display:flex;align-items:center;gap:8px;}
+.ptitle::after{content:'';flex:1;height:1px;background:var(--border);}
+
+/* ── Canvas ── */
+#cvs{display:block;}
+
+/* ── Right sidebar ── */
+.sidebar{grid-row:1/3;display:flex;flex-direction:column;gap:1px;background:var(--border);}
+.spanel{background:var(--bg);padding:12px;overflow:hidden;}
+
+/* ── UAV cards ── */
+.uav-list{display:flex;flex-direction:column;gap:8px;}
+.ucard{background:var(--bg3);border:1px solid var(--border);border-radius:5px;padding:9px 11px;}
+.uname{font-family:var(--mono);font-size:10px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;}
+.badge{font-size:8px;padding:2px 5px;border-radius:2px;text-transform:uppercase;letter-spacing:.05em;}
+.idle{background:var(--bg2);color:var(--text-dim);border:1px solid var(--border);}
+.flying{background:var(--blue-dim);color:var(--blue);border:1px solid var(--blue);}
+.charging{background:var(--teal-dim);color:var(--teal);border:1px solid var(--teal);}
+.urow{display:flex;justify-content:space-between;font-family:var(--mono);font-size:9px;color:var(--text-dim);margin:2px 0;}
+.urow span:last-child{color:var(--text);}
+.ebar{height:3px;background:var(--border);border-radius:2px;margin-top:5px;overflow:hidden;}
+.efill{height:100%;border-radius:2px;transition:width .4s;}
+
+/* ── Charge log ── */
+.logbox{height:calc(100% - 28px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--border2) transparent;}
+.lentry{display:grid;grid-template-columns:40px 14px 1fr;gap:3px 5px;padding:4px 0;border-bottom:1px solid var(--border);font-family:var(--mono);font-size:9px;line-height:1.4;animation:fadein .2s;}
+@keyframes fadein{from{opacity:0;transform:translateX(6px)}}
+.ltime{color:var(--text-dim);}
+.licon{text-align:center;}
+.lmsg{color:var(--text);}
+.lmsg.c{color:var(--teal);}
+.lmsg.f{color:var(--blue);}
+.lmsg.d{color:var(--red);}
+.lmsg.e{color:var(--amber);}
+
+/* ── Trend chart ── */
+.chartbox{height:calc(100% - 28px);}
+
+/* ── Metrics strip ── */
+.metrics{grid-column:1;background:var(--border);display:flex;gap:1px;}
+.mcard{background:var(--bg2);padding:9px 14px;flex:1;min-width:0;}
+.mlabel{font-family:var(--mono);font-size:8px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px;}
+.mval{font-family:var(--mono);font-size:20px;font-weight:700;color:var(--text-bright);line-height:1;}
+.mval.g{color:var(--teal);}
+.mval.w{color:var(--amber);}
+.mval.b{color:var(--red);}
+.msub{font-family:var(--mono);font-size:8px;color:var(--text-dim);margin-top:2px;}
+
+/* ── WS connect box ── */
+.ws-box{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--bg2);border:1px solid var(--border2);border-radius:8px;padding:24px 28px;text-align:center;font-family:var(--mono);font-size:11px;z-index:10;}
+.ws-box h2{color:var(--blue);font-size:13px;margin-bottom:12px;}
+.ws-box p{color:var(--text-dim);font-size:9px;line-height:1.8;margin-bottom:14px;}
+.ws-input{display:flex;align-items:center;gap:8px;justify-content:center;margin-bottom:12px;}
+#ws-url-input{background:var(--bg3);border:1px solid var(--border2);color:var(--text);font-family:var(--mono);font-size:10px;padding:5px 10px;border-radius:3px;width:220px;}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">WRSN-MAPPO &nbsp;·&nbsp; 实时仿真监控</div>
+  <div class="hstatus">
+    <div class="dot" id="conn-dot"></div>
+    <span id="ws-status">未连接</span>
+    <span id="frame-badge">FRAME 0000</span>
+    <span id="ep-badge">EP 001</span>
+  </div>
+</header>
+
+<div class="ctrl">
+  <button class="btn" id="btn-conn" onclick="toggleConnect()">连接服务器</button>
+  <div class="sep"></div>
+  <button class="btn" id="btn-play" onclick="sendCmd('start')" disabled>▶ 运行</button>
+  <button class="btn" id="btn-pause" onclick="sendCmd('pause')" disabled>⏸ 暂停</button>
+  <button class="btn" id="btn-reset" onclick="sendCmd('reset')" disabled>↺ 重置</button>
+  <div class="sep"></div>
+  <span class="slabel">仿真速度</span>
+  <input type="range" id="spd-slider" min="1" max="50" value="5"
+         oninput="onSpeed(this.value)">
+  <span class="slabel" id="spd-val">5×/帧</span>
+  <div class="sep"></div>
+  <span class="slabel">WS地址</span>
+  <input type="text" id="ws-url" value="ws://localhost:8765" style="background:var(--bg3);border:1px solid var(--border);color:var(--text);font-family:var(--mono);font-size:9px;padding:3px 7px;border-radius:3px;width:160px;">
+</div>
+
+<div class="grid">
+
+  <!-- Network canvas -->
+  <div class="panel" id="canvas-panel" style="grid-row:1">
+    <div class="ptitle">网络拓扑 &amp; 节点状态</div>
+    <canvas id="cvs"></canvas>
+    <!-- Overlay when not connected -->
+    <div class="ws-box" id="connect-hint">
+      <h2>连接仿真服务器</h2>
+      <p>1. 在项目目录运行：<br>
+         <code style="color:var(--teal)">python vis_server.py</code><br>
+         （加 <code style="color:var(--amber)">--mappo</code> 使用已训练模型）<br><br>
+         2. 点击上方「连接服务器」按钮</p>
+      <div class="ws-input">
+        <span class="slabel">地址</span>
+        <input id="ws-url2" type="text" value="ws://localhost:8765"
+          style="background:var(--bg3);border:1px solid var(--border2);color:var(--text);font-family:var(--mono);font-size:10px;padding:5px 10px;border-radius:3px;width:200px;">
+      </div>
+      <button class="btn on" onclick="connectFromHint()">▶ 立即连接</button>
+    </div>
+  </div>
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+
+    <div class="spanel" style="flex:0 0 auto;">
+      <div class="ptitle">UAV 实时状态</div>
+      <div class="uav-list" id="uav-list"></div>
+    </div>
+
+    <div class="spanel" style="flex:1;min-height:0;">
+      <div class="ptitle">充电事件 &amp; 日志</div>
+      <div class="logbox" id="logbox"></div>
+    </div>
+
+    <div class="spanel" style="flex:0 0 130px;">
+      <div class="ptitle">漏检率 &amp; 利用率趋势</div>
+      <div class="chartbox">
+        <svg id="trend" width="100%" height="100%"></svg>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Metrics -->
+  <div class="metrics">
+    <div class="mcard">
+      <div class="mlabel">POI 漏检率</div>
+      <div class="mval" id="m-miss">—</div>
+      <div class="msub" id="m-miss-sub">等待数据</div>
+    </div>
+    <div class="mcard">
+      <div class="mlabel">UAV 能量利用率</div>
+      <div class="mval" id="m-util">—</div>
+      <div class="msub" id="m-util-sub">充电量 / 自身耗能</div>
+    </div>
+    <div class="mcard">
+      <div class="mlabel">存活节点</div>
+      <div class="mval" id="m-alive">—</div>
+      <div class="msub">/ 20 传感器</div>
+    </div>
+    <div class="mcard">
+      <div class="mlabel">充电完成</div>
+      <div class="mval" id="m-charges">—</div>
+      <div class="msub" id="m-charges-sub">本 episode</div>
+    </div>
+    <div class="mcard">
+      <div class="mlabel">路由漏检 / 死亡漏检</div>
+      <div class="mval" id="m-breakdown">— / —</div>
+      <div class="msub">route / dead</div>
+    </div>
+    <div class="mcard">
+      <div class="mlabel">仿真步数</div>
+      <div class="mval" id="m-step">—</div>
+      <div class="msub" id="m-ep2">Episode 1</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ════════════════════════════════════════════
+//  WebSocket
+// ════════════════════════════════════════════
+let ws = null;
+let connected = false;
+
+function toggleConnect() {
+  if (connected) { ws && ws.close(); }
+  else { doConnect(document.getElementById('ws-url').value); }
+}
+
+function connectFromHint() {
+  const url = document.getElementById('ws-url2').value;
+  document.getElementById('ws-url').value = url;
+  doConnect(url);
+}
+
+function doConnect(url) {
+  if (ws) { try { ws.close(); } catch(e){} }
+  setStatus('connecting', '连接中...');
+  try {
+    ws = new WebSocket(url);
+    ws.onopen    = () => onOpen();
+    ws.onmessage = (e) => onMsg(e.data);
+    ws.onclose   = () => onClose();
+    ws.onerror   = () => setStatus('error', '连接失败');
+  } catch(e) { setStatus('error', '地址无效'); }
+}
+
+function sendCmd(cmd, extra) {
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ cmd, ...extra }));
+}
+
+function onSpeed(v) {
+  document.getElementById('spd-val').textContent = v + '×/帧';
+  sendCmd('set_speed', { value: parseInt(v) });
+}
+
+function onOpen() {
+  connected = true;
+  setStatus('connected', '已连接');
+  document.getElementById('connect-hint').style.display = 'none';
+  document.getElementById('btn-conn').textContent = '断开';
+  document.getElementById('btn-conn').classList.add('on');
+  ['btn-play','btn-pause','btn-reset'].forEach(id => {
+    document.getElementById(id).disabled = false;
+  });
+}
+
+function onClose() {
+  connected = false;
+  setStatus('error', '已断开');
+  document.getElementById('connect-hint').style.display = '';
+  document.getElementById('btn-conn').textContent = '连接服务器';
+  document.getElementById('btn-conn').classList.remove('on');
+  ['btn-play','btn-pause','btn-reset'].forEach(id => {
+    document.getElementById(id).disabled = true;
+  });
+}
+
+function setStatus(state, txt) {
+  const dot = document.getElementById('conn-dot');
+  const lbl = document.getElementById('ws-status');
+  dot.className = 'dot' + (state === 'connected' ? ' on' : '');
+  lbl.className = state;
+  lbl.textContent = txt;
+}
+
+// ════════════════════════════════════════════
+//  State
+// ════════════════════════════════════════════
+let state = null;
+let areaW = 300, areaH = 300;
+let uavTrails = {};          // uavId → [{x,y}]
+const TRAIL_MAX = 80;
+let missHist = [], utilHist = [];
+
+function onMsg(raw) {
+  const d = JSON.parse(raw);
+  state = d;
+  areaW = d.metrics.areaW || 300;
+  areaH = d.metrics.areaH || 300;
+
+  // UAV trails
+  for (const u of d.uavs) {
+    if (!uavTrails[u.id]) uavTrails[u.id] = [];
+    uavTrails[u.id].push({ x: u.x, y: u.y });
+    if (uavTrails[u.id].length > TRAIL_MAX) uavTrails[u.id].shift();
+  }
+
+  // Trend history (every push)
+  missHist.push(d.metrics.missRate);
+  utilHist.push(Math.min(d.metrics.uavUtilization, 1));
+  if (missHist.length > 60) { missHist.shift(); utilHist.shift(); }
+
+  // Events → log
+  for (const ev of (d.events || [])) appendLog(ev);
+
+  // Render
+  drawCanvas();
+  updateMetrics(d.metrics);
+  updateUavCards(d.uavs);
+  drawTrend();
+
+  // Header badges
+  document.getElementById('frame-badge').textContent =
+    'FRAME ' + String(d.metrics.step).padStart(4,'0');
+  document.getElementById('ep-badge').textContent =
+    'EP ' + String(d.metrics.episode).padStart(3,'0');
+}
+
+// ════════════════════════════════════════════
+//  Canvas render
+// ════════════════════════════════════════════
+const cvs = document.getElementById('cvs');
+const ctx = cvs.getContext('2d');
+
+function resizeCvs() {
+  const p = document.getElementById('canvas-panel');
+  cvs.width  = p.clientWidth  - 28;
+  cvs.height = p.clientHeight - 50;
+}
+
+function toC(x, y) {
+  const pad = 32;
+  return {
+    cx: pad + (x / areaW) * (cvs.width  - pad * 2),
+    cy: pad + (y / areaH) * (cvs.height - pad * 2),
+  };
+}
+
+function drawCanvas() {
+  if (!state) return;
+  resizeCvs();
+  ctx.clearRect(0, 0, cvs.width, cvs.height);
+
+  const sensors = state.sensors;
+  const uavs    = state.uavs;
+  const nodeMap = {};
+  for (const s of sensors) nodeMap[s.id] = s;
+
+  // ── topology links
+  for (const s of sensors) {
+    if (!s.connected) continue;
+    const sp = toC(s.x, s.y);
+    let tp;
+    if (s.parentId === -1) tp = toC(state.metrics.baseX, state.metrics.baseY);
+    else if (nodeMap[s.parentId]) tp = toC(nodeMap[s.parentId].x, nodeMap[s.parentId].y);
+    else continue;
+    ctx.beginPath(); ctx.moveTo(sp.cx, sp.cy); ctx.lineTo(tp.cx, tp.cy);
+    const alive = s.alive && s.routeAvailable;
+    ctx.strokeStyle = alive ? 'rgba(61,142,245,0.2)' : 'rgba(245,68,68,0.15)';
+    ctx.lineWidth = 0.8;
+    ctx.setLineDash(alive ? [] : [3,4]);
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // ── UAV trails + flight lines
+  const uavColors = ['#3d8ef5','#1de4b4','#f5a623','#f54444'];
+  for (const u of uavs) {
+    const col = uavColors[(u.id - 1) % uavColors.length];
+    const trail = uavTrails[u.id] || [];
+
+    // trail
+    for (let i = 1; i < trail.length; i++) {
+      const a = toC(trail[i-1].x, trail[i-1].y);
+      const b = toC(trail[i].x,   trail[i].y);
+      ctx.beginPath(); ctx.moveTo(a.cx, a.cy); ctx.lineTo(b.cx, b.cy);
+      ctx.strokeStyle = col + Math.floor((i / trail.length) * 180).toString(16).padStart(2,'0');
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // dashed line to target
+    if (u.status === 'FLYING' && u.targetId) {
+      const ts = nodeMap[u.targetId];
+      if (ts) {
+        const up = toC(u.x, u.y), tp = toC(ts.x, ts.y);
+        ctx.beginPath(); ctx.moveTo(up.cx, up.cy); ctx.lineTo(tp.cx, tp.cy);
+        ctx.strokeStyle = col + '55';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4,4]); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // ── Sensors
+  for (const s of sensors) {
+    const p = toC(s.x, s.y), r = 7;
+    const ratio = s.energy / s.maxEnergy;
+
+    // outer ring (route)
+    ctx.beginPath(); ctx.arc(p.cx, p.cy, r + 2.5, 0, Math.PI*2);
+    ctx.strokeStyle = s.routeAvailable ? 'rgba(61,142,245,0.2)' : 'rgba(245,68,68,0.18)';
+    ctx.lineWidth = 1; ctx.stroke();
+
+    // fill
+    const fill = !s.alive ? '#5a1212' : s.beingCharged ? '#0a4f3d'
+                          : ratio < 0.3 ? '#5a3d08' : '#0d1a30';
+    ctx.beginPath(); ctx.arc(p.cx, p.cy, r, 0, Math.PI*2);
+    ctx.fillStyle = fill; ctx.fill();
+
+    // center dot
+    const dotCol = !s.alive ? '#f54444' : s.beingCharged ? '#1de4b4'
+                            : ratio < 0.3 ? '#f5a623' : '#3d8ef5';
+    ctx.beginPath(); ctx.arc(p.cx, p.cy, r * 0.42, 0, Math.PI*2);
+    ctx.fillStyle = dotCol; ctx.fill();
+
+    // energy arc
+    ctx.beginPath();
+    ctx.arc(p.cx, p.cy, r, -Math.PI/2, -Math.PI/2 + ratio * Math.PI*2);
+    ctx.strokeStyle = dotCol; ctx.lineWidth = 2; ctx.stroke();
+
+    // id label
+    ctx.fillStyle = 'rgba(200,216,248,0.5)';
+    ctx.font = '8px "Space Mono"';
+    ctx.textAlign = 'center';
+    ctx.fillText(s.id, p.cx, p.cy + r + 9);
+  }
+
+  // ── Base station
+  const bs = toC(state.metrics.baseX, state.metrics.baseY);
+  ctx.beginPath(); ctx.arc(bs.cx, bs.cy, 9, 0, Math.PI*2);
+  ctx.fillStyle = '#1a2a50'; ctx.fill();
+  ctx.strokeStyle = '#3d8ef5'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = '#3d8ef5'; ctx.font = '9px "Space Mono"';
+  ctx.textAlign = 'center'; ctx.fillText('BS', bs.cx, bs.cy + 3.5);
+
+  // ── UAVs
+  for (const u of uavs) {
+    const p = toC(u.x, u.y), r = 8;
+    const col = uavColors[(u.id-1) % uavColors.length];
+
+    // glow
+    const g = ctx.createRadialGradient(p.cx, p.cy, 0, p.cx, p.cy, r*2.5);
+    g.addColorStop(0, col+'44'); g.addColorStop(1, col+'00');
+    ctx.beginPath(); ctx.arc(p.cx, p.cy, r*2.5, 0, Math.PI*2);
+    ctx.fillStyle = g; ctx.fill();
+
+    // diamond body
+    ctx.save(); ctx.translate(p.cx, p.cy); ctx.rotate(Math.PI/4);
+    ctx.beginPath(); ctx.rect(-r*.6, -r*.6, r*1.2, r*1.2);
+    ctx.fillStyle = col+'35'; ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = col;
+    ctx.font = '7px "Space Mono"';
+    ctx.textAlign = 'center';
+    ctx.fillText('U'+u.id, p.cx, p.cy+2.5);
+
+    // energy %
+    ctx.fillStyle = col+'aa';
+    ctx.font = '7px "Space Mono"';
+    ctx.fillText((u.energyRatio*100).toFixed(0)+'%', p.cx, p.cy+r+10);
+  }
+}
+
+// ════════════════════════════════════════════
+//  Log
+// ════════════════════════════════════════════
+function appendLog(ev) {
+  const logbox = document.getElementById('logbox');
+  const el = document.createElement('div');
+  el.className = 'lentry';
+  let icon, cls, msg;
+
+  if (ev.type === 'charge_done') {
+    icon = '⚡'; cls = 'c';
+    msg = `UAV-${ev.uavId} 完成充电 节点${ev.nodeId} → ${(ev.energyAfter).toFixed(0)}J`
+        + ` (+${ev.chargeAmount > 0 ? ev.chargeAmount.toFixed(0) : '?'}J)`;
+  } else if (ev.type === 'fly_start') {
+    icon = '✈'; cls = 'f';
+    msg = `UAV-${ev.uavId} 起飞 → 节点${ev.nodeId} (当前电量 ${(ev.nodeEnergyRatio*100).toFixed(0)}%)`;
+  } else if (ev.type === 'episode_reset') {
+    icon = '↺'; cls = 'e';
+    msg = `Episode ${ev.episode} 开始`;
+  } else {
+    icon = '·'; cls = '';
+    msg = JSON.stringify(ev);
+  }
+
+  el.innerHTML = `<span class="ltime">${String(ev.step||0).padStart(4,'0')}</span>`
+               + `<span class="licon">${icon}</span>`
+               + `<span class="lmsg ${cls}">${msg}</span>`;
+  logbox.prepend(el);
+  while (logbox.children.length > 100) logbox.removeChild(logbox.lastChild);
+}
+
+// ════════════════════════════════════════════
+//  Metrics
+// ════════════════════════════════════════════
+function updateMetrics(m) {
+  const mr = m.missRate, ut = m.uavUtilization;
+  const alive = 20 - m.deadCount;
+
+  const mEl = document.getElementById('m-miss');
+  mEl.textContent = mr.toFixed(3);
+  mEl.className = 'mval ' + (mr < 0.05 ? 'g' : mr < 0.15 ? 'w' : 'b');
+  document.getElementById('m-miss-sub').textContent =
+    `${m.missedDead+m.missedRoute} missed / ${m.totalPoiEvents} events`;
+
+  const uEl = document.getElementById('m-util');
+  uEl.textContent = ut.toFixed(3);
+  uEl.className = 'mval ' + (ut > 0.7 ? 'g' : ut > 0.4 ? 'w' : 'b');
+  document.getElementById('m-util-sub').textContent = `利用率 ${(ut*100).toFixed(1)}%`;
+
+  const aEl = document.getElementById('m-alive');
+  aEl.textContent = alive;
+  aEl.className = 'mval ' + (alive === 20 ? 'g' : alive > 12 ? 'w' : 'b');
+
+  document.getElementById('m-charges').textContent = m.totalCharges;
+  document.getElementById('m-breakdown').textContent = `${m.missedRoute} / ${m.missedDead}`;
+  document.getElementById('m-step').textContent = m.step;
+  document.getElementById('m-ep2').textContent = `Episode ${m.episode}`;
+}
+
+// ════════════════════════════════════════════
+//  UAV cards
+// ════════════════════════════════════════════
+const UAV_COLS = ['#3d8ef5','#1de4b4','#f5a623','#f54444'];
+
+function updateUavCards(uavs) {
+  const list = document.getElementById('uav-list');
+  list.innerHTML = '';
+  for (const u of uavs) {
+    const col   = UAV_COLS[(u.id-1) % UAV_COLS.length];
+    const badge = u.status==='IDLE' ? 'idle' : u.status==='FLYING' ? 'flying' : 'charging';
+    const label = u.status==='IDLE' ? '待机' : u.status==='FLYING' ? '飞行中' : '充电中';
+    const target = u.targetId ? `节点 ${u.targetId}` : '—';
+    list.innerHTML += `
+      <div class="ucard">
+        <div class="uname" style="color:${col}">
+          UAV-${u.id}
+          <span class="badge ${badge}">${label}</span>
+        </div>
+        <div class="urow"><span>目标节点</span><span>${target}</span></div>
+        <div class="urow"><span>当前位置</span><span>(${u.x.toFixed(0)}, ${u.y.toFixed(0)})</span></div>
+        <div class="urow"><span>完成充电</span><span>${u.nodesCharged} 次</span></div>
+        <div class="urow"><span>充电总量</span><span>${u.totalChargeE.toFixed(0)} J</span></div>
+        <div class="urow"><span>自身耗能</span><span>${u.totalUsedE.toFixed(0)} J</span></div>
+        <div class="urow"><span>UAV能量</span><span>${(u.energyRatio*100).toFixed(1)}%</span></div>
+        <div class="ebar"><div class="efill" style="width:${u.energyRatio*100}%;background:${col}"></div></div>
+      </div>`;
+  }
+}
+
+// ════════════════════════════════════════════
+//  Trend chart
+// ════════════════════════════════════════════
+function drawTrend() {
+  const svg = document.getElementById('trend');
+  const W = svg.clientWidth || 260, H = svg.clientHeight || 100;
+  const n = Math.max(missHist.length, utilHist.length);
+  if (n < 2) return;
+  const xS = i => 10 + (i/(n-1))*(W-20);
+  const yS = v => H-12 - v*(H-24);
+
+  let html = '';
+  // grid line
+  html += `<line x1="10" y1="${yS(0.5)}" x2="${W-10}" y2="${yS(0.5)}"
+    stroke="rgba(80,140,255,0.1)" stroke-width="0.5" stroke-dasharray="3,3"/>`;
+  html += `<line x1="10" y1="${H-12}" x2="${W-10}" y2="${H-12}"
+    stroke="rgba(80,140,255,0.12)" stroke-width="0.5"/>`;
+
+  // miss rate (amber)
+  if (missHist.length >= 2) {
+    let d = `M ${xS(0)} ${yS(missHist[0])}`;
+    for (let i=1;i<missHist.length;i++) d += ` L ${xS(i)} ${yS(missHist[i])}`;
+    let area = `M ${xS(0)} ${H-12} L ${xS(0)} ${yS(missHist[0])}` + d.slice(1)
+             + ` L ${xS(missHist.length-1)} ${H-12} Z`;
+    html += `<path d="${area}" fill="#f5a623" opacity="0.07"/>`;
+    html += `<path d="${d}" fill="none" stroke="#f5a623" stroke-width="1.5" opacity="0.85"/>`;
+    const lv = missHist[missHist.length-1];
+    html += `<text x="${xS(missHist.length-1)-2}" y="${yS(lv)-5}"
+      font-family="Space Mono" font-size="7" fill="#f5a623" text-anchor="end">${lv.toFixed(3)}</text>`;
+  }
+
+  // util (teal)
+  if (utilHist.length >= 2) {
+    let d = `M ${xS(0)} ${yS(utilHist[0])}`;
+    for (let i=1;i<utilHist.length;i++) d += ` L ${xS(i)} ${yS(utilHist[i])}`;
+    html += `<path d="${d}" fill="none" stroke="#1de4b4" stroke-width="1.5" opacity="0.85"/>`;
+    const lv = utilHist[utilHist.length-1];
+    html += `<text x="${xS(utilHist.length-1)-2}" y="${yS(lv)-5}"
+      font-family="Space Mono" font-size="7" fill="#1de4b4" text-anchor="end">${lv.toFixed(3)}</text>`;
+  }
+
+  // legend
+  html += `<text x="12" y="11" font-family="Space Mono" font-size="7" fill="#f5a623">漏检率</text>`;
+  html += `<text x="${W-12}" y="11" font-family="Space Mono" font-size="7" fill="#1de4b4" text-anchor="end">利用率</text>`;
+
+  svg.innerHTML = html;
+}
+
+window.addEventListener('resize', () => { drawCanvas(); drawTrend(); });
+</script>
+</body>
+</html>
